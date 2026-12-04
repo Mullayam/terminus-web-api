@@ -43,13 +43,13 @@ const E = SocketEventConstants;
  *   @@SFTP_EXTRACT              { archivePath, destination }
  *   @@SFTP_EDIT_FILE_REQUEST    { path }
  *   @@SFTP_EDIT_FILE_DONE       { path, content }
- *   @@SFTP_GET_DIR_TREE         { dirPath?, depth? }   (default depth = 2, each expand adds +2)
+ *   @@SFTP_GET_DIR_TREE         { dirPath?, depth?, requestId? }   (default depth = 2, max 4)
  *
  * ─── Server → Client ──────────────────────────────────────────────────────
  *   @@SFTP_READY                true
  *   @@SFTP_CURRENT_PATH         string
  *   @@SFTP_FILES_LIST           { files, currentDir }
- *   @@SFTP_DIR_TREE             { root, dirPath, depth }
+ *   @@SFTP_DIR_TREE             { root, dirPath, depth, requestId?, error? }
  *   @@SFTP_EMIT_ERROR           string
  *   @@SFTP_ENDED                string
  *   @@SFTP_EDIT_FILE_REQUEST_RESPONSE  string
@@ -339,16 +339,26 @@ export class SFTPNamespace {
       
 
         // ── Directory tree (dirs only, cascading depth) ──────────────────
-        socket.on(E.SFTP_GET_DIR_TREE, async (payload: { dirPath?: string; depth?: number }): Promise<any> => {
+        // `requestId` (optional) is echoed back so callers such as the path-bar
+        // autocomplete can match their own response. Requests that carry one
+        // report failures inside @@SFTP_DIR_TREE instead of a global @@ERROR
+        // toast, since they are background lookups for paths still being typed.
+        socket.on(E.SFTP_GET_DIR_TREE, async (payload: { dirPath?: string; depth?: number; requestId?: string }): Promise<any> => {
+            const requestId = typeof payload?.requestId === "string" ? payload.requestId : undefined;
             try {
                 const sftp = this.getSftp();
-                const dirPath = payload?.dirPath || this.currentPath || await sftp.cwd() as string;
-                const depth = typeof payload?.depth === "number" && payload.depth > 0 ? payload.depth : 2;
+                let dirPath = payload?.dirPath || this.currentPath || await sftp.cwd() as string;
+                if (dirPath.length > 1) dirPath = dirPath.replace(/\/+$/, "") || "/";
+                const depth = typeof payload?.depth === "number" && payload.depth > 0 ? Math.min(payload.depth, 4) : 2;
 
                 const tree = await this.buildDirTree(sftp, dirPath, depth);
-                socket.emit(E.SFTP_DIR_TREE, { root: tree, dirPath, depth });
+                socket.emit(E.SFTP_DIR_TREE, { root: tree, dirPath, depth, requestId });
             } catch (err: any) {
-                socket.emit(E.ERROR, "Error fetching directory tree: " + err.message);
+                if (requestId) {
+                    socket.emit(E.SFTP_DIR_TREE, { root: null, dirPath: payload?.dirPath, depth: payload?.depth, requestId, error: err.message });
+                } else {
+                    socket.emit(E.ERROR, "Error fetching directory tree: " + err.message);
+                }
             }
         });
 
@@ -613,12 +623,21 @@ export class SFTPNamespace {
                 (i) => i.type === "d" && !SFTPNamespace.IGNORED_DIRS.has(i.name),
             );
 
-            node.children = [];
-            for (const dir of dirs) {
-                const childPath = dirPath.replace(/\/$/, "") + "/" + dir.name;
-                const child = await this.buildDirTree(sftp, childPath, maxDepth, currentDepth + 1);
-                node.children.push(child);
-            }
+            // List sibling directories concurrently (bounded) — much faster than
+            // one-by-one round trips, without flooding the SFTP channel on huge
+            // directories like /proc. Output order matches `dirs`.
+            const base = dirPath.replace(/\/$/, "");
+            const children: any[] = new Array(dirs.length);
+            const CONCURRENCY = 8;
+            let next = 0;
+            const worker = async () => {
+                while (next < dirs.length) {
+                    const idx = next++;
+                    children[idx] = await this.buildDirTree(sftp, base + "/" + dirs[idx].name, maxDepth, currentDepth + 1);
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(CONCURRENCY, dirs.length) }, worker));
+            node.children = children;
         } catch {
             // Permission denied or similar — treat as unexpandable leaf
             node.children = null;
