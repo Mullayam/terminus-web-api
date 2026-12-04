@@ -146,6 +146,11 @@ POST /api/sftp/upload
 GET /api/sftp/download
 ```
 
+### SFTP directory tree (socket, `/sftp` namespace)
+
+- `@@SFTP_GET_DIR_TREE` `{ dirPath?, depth?, requestId? }` — directories only, `depth` defaults to 2 (max 4). Heavy folders such as `node_modules` and `.git` are skipped; sibling folders are listed concurrently (8 at a time).
+- `@@SFTP_DIR_TREE` `{ root, dirPath, depth, requestId?, error? }` — `requestId` is echoed back so a caller (e.g. the path-bar autocomplete) can match its own reply. Requests that send a `requestId` get failures in `error` instead of a global `@@ERROR` toast. A missing or unreadable directory comes back with `root.children === null`.
+
 ## LOCAL TERMINAL SOCKET EVENTS
 
 - `@@SSH_EMIT_RESIZE` : When is Resize the xTerm
