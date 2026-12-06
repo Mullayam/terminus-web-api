@@ -10,8 +10,17 @@ interface OpencodeStreamEvent {
   type: string;
   properties?: {
     sessionID?: string;
-    info?: { sessionID?: string };
-    part?: { type?: string; text?: string; sessionID?: string };
+    info?: { id?: string; sessionID?: string; role?: string };
+    part?: {
+      id?: string;
+      type?: string;
+      text?: string;
+      sessionID?: string;
+      messageID?: string;
+      synthetic?: boolean;
+      ignored?: boolean;
+    };
+    delta?: string;
     error?: unknown;
   };
 }
@@ -37,6 +46,8 @@ class Harness {
   private subscribed = false;
   private terminalByOpencode = new Map<string, string>();
   private opencodeByTerminal = new Map<string, string>();
+  private messageRoles = new Map<string, string>();
+  private partLengths = new Map<string, number>();
 
   configure(mcpUrl: string): void {
     this.mcpUrl = mcpUrl;
@@ -70,8 +81,29 @@ class Harness {
     const terminalId = this.terminalByOpencode.get(ocSession);
     if (!terminalId) return;
 
+    if (event.type === "message.updated" && props.info?.id && props.info.role) {
+      this.messageRoles.set(props.info.id, props.info.role);
+      return;
+    }
+
     if (event.type === "message.part.updated" && props.part?.type === "text" && props.part.text) {
-      AgentBus.emit(terminalId, AgentEventKind.MESSAGE, { text: props.part.text });
+      const part = props.part;
+      if (part.synthetic || part.ignored) return;
+      const role = part.messageID ? this.messageRoles.get(part.messageID) : undefined;
+      if (role !== "assistant") return;
+
+      const partId = part.id ?? `${part.messageID}:text`;
+      const prevLen = this.partLengths.get(partId) ?? 0;
+      const full = part.text ?? "";
+      const chunk =
+        typeof props.delta === "string" && prevLen + props.delta.length === full.length
+          ? props.delta
+          : full.slice(prevLen);
+
+      this.partLengths.set(partId, full.length);
+      if (chunk) {
+        AgentBus.emit(terminalId, AgentEventKind.MESSAGE, { text: chunk });
+      }
       return;
     }
     if (event.type === "session.idle") {
@@ -101,16 +133,14 @@ class Harness {
     await this.ensureSubscribed(client);
     const sessionId = await this.ensureSession(client, terminalSessionId);
 
-    const parts = [
-      { type: "text" as const, text: buildSessionContext(terminalSessionId) },
-      { type: "text" as const, text },
-    ];
+    const system = buildSessionContext(terminalSessionId);
+    const parts = [{ type: "text" as const, text }];
 
     const modelRef = parseModelRef(model ?? AgentSettingsStore.get(terminalSessionId).model);
 
     await client.session.promptAsync({
       path: { id: sessionId },
-      body: modelRef ? { parts, model: modelRef } : { parts },
+      body: modelRef ? { parts, system, model: modelRef } : { parts, system },
     });
   }
 

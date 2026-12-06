@@ -65,8 +65,9 @@ export const InitSocketConnection = async (server: HttpServer) => {
     collab.bindStream(sessionId, stream);
     AgentSessionRegistry.register(sessionId, conn, stream);
 
-    // Clean up collab state when the PTY stream closes
+    // Clean up collab state when the PTY stream closes (skip if superseded on reconnect)
     stream.on("close", () => {
+      if (AgentSessionRegistry.get(sessionId)?.stream !== stream) return;
       collab.destroySession(sessionId);
       AgentSessionRegistry.unregister(sessionId);
     });

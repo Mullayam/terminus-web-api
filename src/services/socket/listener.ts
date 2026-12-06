@@ -23,6 +23,11 @@ const ADMIN_RECONNECT_GRACE = 15_000; // ms — wait before killing SSH on admin
  */
 export class SocketListener extends EventEmitter {
     private sessions = new Map<string, Client>();
+    private activeStreams = new Map<string, ClientChannel>();
+    private shellHandlers = new WeakMap<
+        Socket,
+        { onInput: (input: string) => void; onResize: (size: { cols: number; rows: number }) => void }
+    >();
     private sharedTerminalSessions = new Map<string, string[]>();
     private sessionInfo: Record<string, Partial<SessionInfo>> = {};
     private sharing: TerminalSharingHandler;
@@ -142,8 +147,7 @@ export class SocketListener extends EventEmitter {
                         }
 
                         this.io.to(`terminal:${sid}`).emit(E.SESSIONN_END, "Session ended — the admin has disconnected.");
-                        this.sessions.get(sid)?.end();
-                        this.sessions.delete(sid);
+                        this.cleanupSessionTransport(sid);
                         delete this.sessionInfo[sid];
                         this.redisClient.del(`terminal:history:${sid}`);
                         this.redisClient.del(`sftp:${sid}`);
@@ -246,6 +250,23 @@ export class SocketListener extends EventEmitter {
         });
     }
 
+    /** Tear down any previous SSH client/shell stream before opening a new one */
+    private cleanupSessionTransport(sessionId: string) {
+        const prevStream = this.activeStreams.get(sessionId);
+        if (prevStream) {
+            this.activeStreams.delete(sessionId);
+            prevStream.removeAllListeners("data");
+            try { prevStream.close(); } catch { /* ignore */ }
+        }
+
+        const prevConn = this.sessions.get(sessionId);
+        if (prevConn) {
+            this.sessions.delete(sessionId);
+            prevConn.removeAllListeners();
+            try { prevConn.end(); } catch { /* ignore */ }
+        }
+    }
+
     /** Start a brand-new SSH terminal session */
     private registerSSHStart(socket: Socket, sessionId: string) {
         socket.on(E.SSH_START_SESSION, (input: string) => {
@@ -256,6 +277,10 @@ export class SocketListener extends EventEmitter {
             const config = parseSSHConfig(parsed);
             Logging.dev(`✨ Starting new session: ${sessionId}`);
 
+            // Ensure reconnect on the same socket replaces the prior SSH client/stream
+            // instead of attaching duplicate listeners and echoing every keystroke twice.
+            this.cleanupSessionTransport(sessionId);
+
             this.sessionInfo[sessionId] = {
                 adminSocketId: socket.id,
                 socketPermissions: new Map(),
@@ -263,7 +288,7 @@ export class SocketListener extends EventEmitter {
                 terminalSize: { width: 0, height: 0, cols: 150, rows: 40 },
             };
 
-            const conn = this.sessions.get(sessionId) ?? new Client({ captureRejections: true });
+            const conn = new Client({ captureRejections: true });
 
             conn.on("ready", () => {
                 socket.emit(E.SSH_READY, "Ready");
@@ -498,6 +523,15 @@ export class SocketListener extends EventEmitter {
         });
     }
 
+    /** Detach previously bound shell I/O handlers from a socket (e.g. before reconnect) */
+    private unbindSocketShellHandlers(socket: Socket) {
+        const prev = this.shellHandlers.get(socket);
+        if (!prev) return;
+        socket.off(E.SSH_EMIT_INPUT, prev.onInput);
+        socket.off(E.SSH_EMIT_RESIZE, prev.onResize);
+        this.shellHandlers.delete(socket);
+    }
+
     /** Bind shell stream ↔ socket bi-directional I/O */
     private bindShellEvents(
         socket: Socket,
@@ -505,6 +539,9 @@ export class SocketListener extends EventEmitter {
         stream: ClientChannel,
         conn: Client,
     ) {
+        this.unbindSocketShellHandlers(socket);
+        this.activeStreams.set(sessionId, stream);
+
         stream.on("data", (chunk: Buffer) => {
             const text = chunk.toString("utf-8");
             socket.emit(E.SSH_EMIT_DATA, text);
@@ -515,22 +552,37 @@ export class SocketListener extends EventEmitter {
             Logging.dev(`STDERR: ${chunk}`, "error");
         });
 
-        stream.on("close", () => conn.end());
-
-        this.emit("shell-ready", { sessionId, stream, socket, conn });
-
-        socket.on(E.SSH_EMIT_INPUT, (input: string) => {
+        const onInput = (input: string) => {
             if (input != null) stream.write(input);
-        });
+        };
 
-        socket.on(E.SSH_EMIT_RESIZE, (size: { cols: number; rows: number }) => {
+        const onResize = (size: { cols: number; rows: number }) => {
             const info = this.sessionInfo[sessionId];
             if (info?.terminalSize) {
                 info.terminalSize.cols = size.cols;
                 info.terminalSize.rows = size.rows;
             }
             stream.setWindow(size.rows, size.cols, 1280, 720);
+        };
+
+        stream.on("close", () => {
+            if (this.activeStreams.get(sessionId) === stream) {
+                this.activeStreams.delete(sessionId);
+            }
+            if (this.shellHandlers.get(socket)?.onInput === onInput) {
+                this.unbindSocketShellHandlers(socket);
+            }
+            if (this.sessions.get(sessionId) === conn) {
+                this.sessions.delete(sessionId);
+            }
+            conn.end();
         });
+
+        this.emit("shell-ready", { sessionId, stream, socket, conn });
+
+        this.shellHandlers.set(socket, { onInput, onResize });
+        socket.on(E.SSH_EMIT_INPUT, onInput);
+        socket.on(E.SSH_EMIT_RESIZE, onResize);
 
         socket.on("disconnect", () => {
             // Do NOT kill SSH here. The grace-period timer in
