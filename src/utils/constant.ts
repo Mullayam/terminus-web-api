@@ -19,6 +19,7 @@ export const STORAGE_PATH = process.env.STORAGE_PATH ?? join(process.cwd(), "sto
 const config = {
     NODE_ENV: String(process.env.NODE_ENV),
     PORT: Number(process.env.PORT) || 7145,
+    BODY_LIMIT: process.env.BODY_LIMIT || "50mb",
     JWT_SECRET: String(process.env.JWT_SECRET),
     REDIS_URL: String(process.env.REDIS_URL),
     ENCRYPTION_KEY: String(process.env.ENCRYPTION_KEY),

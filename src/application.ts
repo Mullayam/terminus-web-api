@@ -61,13 +61,13 @@ class AppServer {
             exposedHeaders: ["Content-Disposition"],
             credentials: true
         }));
-        AppServer.App.use(express.json());
+        AppServer.App.use(express.json({ limit: __CONFIG__.BODY_LIMIT }));
         AppServer.App.use(fileUpload({
             useTempFiles: true,
             tempFileDir: os.tmpdir(),
         }));
         AppServer.App.set('timeout', 0)
-        AppServer.App.use(express.urlencoded({ extended: false }));
+        AppServer.App.use(express.urlencoded({ extended: false, limit: __CONFIG__.BODY_LIMIT }));
     }
     private RegisterRoutes() {
         Logging.dev("Registering Routes")
@@ -92,6 +92,15 @@ class AppServer {
         AppServer.App.use((err: Error, req: Request, res: Response, next: NextFunction) => {
             if (err) {
                 Logging.dev(err.message, "error")
+                if ((err as any).type === "entity.too.large" || (err as any).status === 413) {
+                    res.status(413).json({
+                        success: false,
+                        status: 413,
+                        type: err.name || "PayloadTooLargeError",
+                        message: err.message || "request entity too large",
+                    });
+                    return;
+                }
                 return ExceptionHandler(err, req, res, next); // handler error and send response
             }
             next(); // call when no err found
