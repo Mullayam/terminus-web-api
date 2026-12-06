@@ -7,7 +7,10 @@ FROM oven/bun:1 AS deps
 WORKDIR /app
 
 COPY bun.lockb package.json ./
-RUN bun install --production
+RUN bun install --production \
+  && if [ ! -x node_modules/opencode-ai/bin/opencode.exe ]; then bun node_modules/opencode-ai/postinstall.mjs; fi \
+  && mkdir -p node_modules/.bin \
+  && ln -sf ../opencode-ai/bin/opencode.exe node_modules/.bin/opencode
 
 # ---- Build ----
 FROM oven/bun:1 AS builder
@@ -33,6 +36,8 @@ FROM oven/bun:1 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+# Ensure local node_modules/.bin (including opencode) is resolvable when running bun directly.
+ENV PATH="/app/node_modules/.bin:${PATH}"
 # Embedded RocksDB store. Mount a volume here or the completion cache is lost
 # on every restart and each cold start pays full model latency.
 ENV STORE_PATH=/data/store
@@ -58,6 +63,9 @@ RUN mkdir -p /data/store && chown -R bun:bun /data
 VOLUME ["/data"]
 
 USER bun
+
+# Fail the build early if the opencode CLI is missing or not executable by USER bun.
+RUN opencode --version
 
 EXPOSE 7145
 

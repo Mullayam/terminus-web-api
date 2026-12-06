@@ -1,7 +1,26 @@
+import fs from "fs";
+import path from "path";
 import type { OpencodeClient } from "@opencode-ai/sdk";
 import { Logging } from "@enjoys/express-utils/logger";
 import { __CONFIG__ } from "@/utils/constant";
 import { buildOpencodeConfig } from "./config";
+
+function ensureOpencodeOnPath(): void {
+  const candidates: string[] = [path.resolve(process.cwd(), "node_modules", ".bin")];
+  try {
+    const pkgDir = path.dirname(require.resolve("opencode-ai/package.json"));
+    candidates.push(path.resolve(pkgDir, "..", ".bin"));
+  } catch {
+    // Ignore if opencode-ai is not resolvable from module paths; cwd fallback still applies.
+  }
+
+  const current = process.env.PATH ?? "";
+  const existing = new Set(current.split(path.delimiter).filter(Boolean));
+  const toPrepend = candidates.filter((dir) => !existing.has(dir) && fs.existsSync(dir));
+  if (toPrepend.length > 0) {
+    process.env.PATH = [...toPrepend, current].filter(Boolean).join(path.delimiter);
+  }
+}
 
 interface OpencodeInstance {
   client: OpencodeClient;
@@ -21,6 +40,7 @@ async function start(mcpUrl: string): Promise<OpencodeClient> {
     return client;
   }
 
+  ensureOpencodeOnPath();
   const { client, server } = await sdk.createOpencode({ config: buildOpencodeConfig(mcpUrl) });
   instance = { client, close: () => server.close() };
   Logging.dev(`Spawned opencode server: ${server.url}`);
