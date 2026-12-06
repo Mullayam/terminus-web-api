@@ -21,6 +21,8 @@ export const MODEL_LIMITS: Record<string, ModelLimits> = {
   "groq/openai/gpt-oss-20b": { requestsPerMinute: 30, tokensPerMinute: 8000, requestsPerDay: 1000 },
   "groq/qwen/qwen3.8-27b": { requestsPerMinute: 30, tokensPerMinute: 8000, requestsPerDay: 1000 },
   "gemini/gemini-2.5-flash": { requestsPerMinute: 10, tokensPerMinute: 250_000, requestsPerDay: 250 },
+  "gemini/gemini-4-hydrogen": { requestsPerMinute: 150, tokensPerMinute: 1_000_000 },
+  "gemini/gemma-4-31b-it": { requestsPerMinute: 60, tokensPerMinute: 500_000 },
   "mistral/mistral-small-latest": { requestsPerMinute: 60, tokensPerMinute: 500_000 },
   "nvidia/openai/gpt-oss-20b": { requestsPerMinute: 40 },
 };

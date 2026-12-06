@@ -183,7 +183,7 @@ export class AiService {
   private readonly GEMINI_MODEL = "gemini-2.5-flash";
   private readonly MISTRAL_MODEL = "mistral-small-latest";
   private readonly GROQ_MODEL = "openai/gpt-oss-120b";
-  private readonly OPENROUTER_MODEL = "cohere/north-mini-code:free";
+  private readonly OPENROUTER_MODEL = "baidu/ernie-5.5-flash-preview:free";
   private readonly NVIDIA_MODEL = "openai/gpt-oss-20b";
   private readonly NVIDIA_BASE_URL =
     process.env.NVIDIA_BASE_URL ?? "https://integrate.api.nvidia.com/v1";
@@ -206,7 +206,7 @@ export class AiService {
     const gk = process.env.GEMINI_API_KEY;
     const mk = process.env.MISTRAL_API_KEY;
     const qk = process.env.GROQ_API_KEY;
-    const ork = process.env.OPEN_ROUTER_KEY;
+    const ork = process.env.OPENROUTER_API_KEY ?? process.env.OPEN_ROUTER_KEY;
     const nvk = process.env.NVIDIA_API_KEY;
 
     if (nvk) {
@@ -1206,12 +1206,14 @@ export class AiService {
           url: "https://api.groq.com/openai/v1/chat/completions",
           key: process.env.GROQ_API_KEY,
         };
-      case "openrouter":
-        if (!process.env.OPEN_ROUTER_KEY) throw new Error("OpenRouter client not initialised.");
+      case "openrouter": {
+        const orKey = process.env.OPENROUTER_API_KEY ?? process.env.OPEN_ROUTER_KEY;
+        if (!orKey) throw new Error("OpenRouter client not initialised.");
         return {
           url: "https://openrouter.ai/api/v1/chat/completions",
-          key: process.env.OPEN_ROUTER_KEY,
+          key: orKey,
         };
+      }
       case "mistral":
         if (!process.env.MISTRAL_API_KEY) throw new Error("Mistral client not initialised.");
         return {

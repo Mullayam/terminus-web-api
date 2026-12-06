@@ -30,7 +30,7 @@ const PROVIDER_RUNTIME: Record<AiProviderId, ProviderRuntime> = {
 };
 
 const DEFAULT_PREFERENCES: Array<{ provider: AiProviderId; modelId: string }> = [
-  { provider: "openrouter", modelId: "z-ai/glm-5.2:free" },
+  { provider: "openrouter", modelId: "baidu/ernie-5.5-flash-preview:free" },
   { provider: "groq", modelId: "openai/gpt-oss-120b" },
   { provider: "nvidia", modelId: "openai/gpt-oss-20b" },
   { provider: "mistral", modelId: "mistral-small-latest" },
@@ -47,7 +47,10 @@ function buildModels(provider: CatalogProvider): OpencodeModels {
       id: model.id,
       name: model.name,
       tool_call: model.supportsTools,
-      limit: { context: model.maxTokens, output: Math.min(8192, model.maxTokens) },
+      limit: {
+        context: model.maxTokens,
+        output: model.maxOutputTokens ?? Math.min(8192, model.maxTokens),
+      },
     };
     models[model.id] = entry;
   }

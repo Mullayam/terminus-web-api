@@ -27,7 +27,7 @@ const config = {
         ? process.env.FRONTEND_URL.split(',').map(u => u.trim()).filter(Boolean)
         : ["*"],
     GROQ_API_KEY: optional(process.env.GROQ_API_KEY),
-    OPENROUTER_API_KEY: optional(process.env.OPENROUTER_API_KEY),
+    OPENROUTER_API_KEY: optional(process.env.OPENROUTER_API_KEY) ?? optional(process.env.OPEN_ROUTER_KEY),
     NVIDIA_API_KEY: optional(process.env.NVIDIA_API_KEY),
     GEMINI_API_KEY: optional(process.env.GEMINI_API_KEY),
     MISTRAL_API_KEY: optional(process.env.MISTRAL_API_KEY),

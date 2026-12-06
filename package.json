@@ -37,6 +37,9 @@
   },
   "license": "ISC",
   "description": "",
+  "trustedDependencies": [
+    "opencode-ai"
+  ],
   "dependencies": {
     "@enjoys/exception": "^1.1.2",
     "@enjoys/express-utils": "^2.0.1",
